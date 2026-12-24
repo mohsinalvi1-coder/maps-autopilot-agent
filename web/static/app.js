@@ -1,4 +1,5 @@
-// Park Ahead client. All destination, drive ETA, garage, and walk-time data comes from /api/parking.
+// Curb Pay phone client: GPS DataSF meters, camera photo & video frame sign reading,
+// client-side Gmail car-profile pull (in-memory OAuth token only), and ANY parking website.
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
 import {
   getAuth,
@@ -13,17 +14,21 @@ if (location.hostname === "127.0.0.1") {
 }
 
 const $ = (id) => document.getElementById(id);
-const MAX_RECENTS = 3;
 const STORE = {
-  theme: "parkahead.theme",
-  dest: "parkahead.destination",
-  recents: "parkahead.recentDestinations",
+  theme: "curbpay.theme",
+  geminiKey: "curbpay.geminiKey",
+  car: "curbpay.car",
 };
+const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 
 let auth = null;
-let originCoords = null; // set only after an explicit tap on the location button
-let mode = "leave_now";
-let durationMinutes = 180;
+let googleClientId = "";
+let serverGeminiConfigured = false;
+let durationMinutes = 60;
+let lastCoords = null;
+let currentState = null; // { provider_name, zone_id, rate_text, rules, warning, confidence, cap, portal, actuate_command, sf }
+let gmailToken = null; // in-memory ONLY per workspace security rules
+let gmailTokenExp = 0;
 
 // ---------- theme ----------
 function currentTheme() {
@@ -33,9 +38,7 @@ function currentTheme() {
 }
 
 function applyTheme(theme) {
-  if (theme === "dark" || theme === "light") {
-    document.documentElement.setAttribute("data-theme", theme);
-  }
+  if (theme === "dark" || theme === "light") document.documentElement.setAttribute("data-theme", theme);
   const next = currentTheme() === "dark" ? "Light" : "Dark";
   $("theme-toggle").textContent = next;
   $("theme-toggle").setAttribute("aria-label", `Switch to ${next.toLowerCase()} theme`);
@@ -47,7 +50,7 @@ function toggleTheme() {
   applyTheme(next);
 }
 
-// ---------- DOM helpers ----------
+// ---------- helpers ----------
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -62,8 +65,8 @@ function el(tag, attrs = {}, ...children) {
 function arrowSvg() {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("width", "13");
-  svg.setAttribute("height", "13");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("fill", "none");
   svg.setAttribute("stroke", "currentColor");
@@ -88,41 +91,517 @@ function showAlert(msg) {
   if (msg) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
-function defaultArrivalLocal() {
-  const d = new Date(Date.now() + 60 * 60 * 1000);
-  d.setMinutes(Math.ceil(d.getMinutes() / 30) * 30, 0, 0);
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function setStatus(msg) {
+  const box = $("status-note");
+  box.textContent = msg;
+  box.hidden = !msg;
 }
 
-function durationLabel(mins) {
-  if (mins >= 720) return "All day";
-  return `${mins / 60} hr`;
+async function copyText(text, btn, doneLabel = "Copied") {
+  try {
+    await navigator.clipboard.writeText(text);
+    const prev = btn.textContent;
+    btn.textContent = doneLabel;
+    setTimeout(() => { btn.textContent = prev; }, 1400);
+  } catch {
+    showAlert("Couldn't copy automatically. Long-press to copy.");
+  }
 }
 
-// ---------- sign-in ----------
+// ---------- car profile (localStorage only) ----------
+function loadCar() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORE.car) || "{}");
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function renderCarStrip() {
+  const car = loadCar();
+  if (car.plate) {
+    const parts = [car.state, car.plate].filter(Boolean).join(" \u00b7 ");
+    $("car-summary").textContent = car.vehicle ? `${parts} (${car.vehicle})` : parts;
+  } else {
+    $("car-summary").textContent = "No plate saved";
+  }
+}
+
+// ---------- Gmail read-only car extraction (runs 100% client-side) ----------
+function extractCarFromTexts(texts) {
+  const plateRe = /(?:license\s*plate|plate(?:\s*(?:no|num|number|#))?|vehicle\s*plate|tag(?:\s*#)?)\s*[:#=\-]?\s*([A-Z0-9]{4,8})\b/gi;
+  const stateRe = /\b(AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\b/g;
+  const vehicleRe = /\b(20\d{2}|199\d)\s+([A-Z][a-zA-Z]{2,15})\s+([A-Z0-9][a-zA-Z0-9\-]{1,18})\b/;
+  const stop = new Set(["NUMBER", "STATE", "INFO", "DETAILS", "CARD", "VISA", "AMEX", "YOUR", "NONE", "AUTO", "TOTAL", "ORDER", "ZONE"]);
+  const counts = {};
+  let bestState = "";
+  let vehicle = "";
+
+  for (const text of texts) {
+    let m;
+    while ((m = plateRe.exec(text)) !== null) {
+      const cand = m[1].toUpperCase();
+      if (stop.has(cand) || !/\d/.test(cand)) continue;
+      counts[cand] = (counts[cand] || 0) + 1;
+      if (!bestState) {
+        const win = text.slice(Math.max(0, m.index - 20), m.index + m[0].length + 20).toUpperCase();
+        const sm = win.match(stateRe);
+        if (sm) bestState = sm[0];
+      }
+    }
+    if (!vehicle) {
+      const vm = text.match(vehicleRe);
+      if (vm) vehicle = `${vm[1]} ${vm[2]} ${vm[3]}`;
+    }
+  }
+  const plate = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+  return { plate, state: bestState || "CA", vehicle };
+}
+
+function getGmailToken() {
+  if (gmailToken && Date.now() < gmailTokenExp) return Promise.resolve(gmailToken);
+  if (!googleClientId || !window.google?.accounts?.oauth2) {
+    return Promise.reject(new Error("Gmail pull needs GOOGLE_CLIENT_ID configured."));
+  }
+  return new Promise((resolve, reject) => {
+    const client = window.google.accounts.oauth2.initTokenClient({
+      client_id: googleClientId,
+      scope: GMAIL_SCOPE,
+      callback: (resp) => {
+        if (resp.error || !resp.access_token) return reject(new Error(resp.error || "Gmail permission denied."));
+        gmailToken = resp.access_token;
+        gmailTokenExp = Date.now() + ((Number(resp.expires_in) || 3600) - 300) * 1000;
+        resolve(gmailToken);
+      },
+    });
+    client.requestAccessToken({ prompt: "" });
+  });
+}
+
+async function pullCarFromGmail() {
+  showAlert("");
+  setStatus("Checking Gmail for your plate (read-only)\u2026");
+  try {
+    const token = await getGmailToken();
+    const q = encodeURIComponent('"license plate" OR "registration" OR "FastTrak" OR "ParkMobile" OR "HotSpot" OR "DMV"');
+    const listResp = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&q=${q}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (listResp.status === 401) {
+      gmailToken = null;
+      throw new Error("Gmail sign-in expired. Tap Pull Gmail again.");
+    }
+    const listData = await listResp.json();
+    const ids = (listData.messages || []).slice(0, 8).map((m) => m.id);
+    const texts = [];
+    for (const id of ids) {
+      const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=Subject`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!r.ok) continue;
+      const d = await r.json();
+      const subj = (d.payload?.headers || []).find((h) => h.name === "Subject")?.value || "";
+      texts.push(`${subj}\n${d.snippet || ""}`);
+    }
+    const found = extractCarFromTexts(texts);
+    if (!found.plate) {
+      setStatus("");
+      openSettings();
+      $("settings-error").textContent = "Couldn't spot a license plate in recent emails. Enter it once below.";
+      $("settings-error").hidden = false;
+      return;
+    }
+    localStorage.setItem(STORE.car, JSON.stringify(found));
+    renderCarStrip();
+    setStatus(`Found ${found.state} \u00b7 ${found.plate} from Gmail — confirm in Settings if needed.`);
+  } catch (err) {
+    setStatus("");
+    showAlert(err.message || "Couldn't read Gmail.");
+  }
+}
+
+// ---------- client-side image & video frame extraction ----------
+function resizeImageToJpeg(file, maxDim = 1024) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.82);
+      resolve({ mime_type: "image/jpeg", data: dataUrl.split(",")[1] });
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Couldn't read that photo.")); };
+    img.src = url;
+  });
+}
+
+function extractVideoFrames(file, count = 3, maxDim = 1024) {
+  return new Promise((resolve, reject) => {
+    const video = document.createElement("video");
+    const url = URL.createObjectURL(file);
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
+    video.src = url;
+
+    const cleanup = () => URL.revokeObjectURL(url);
+    video.onerror = () => { cleanup(); reject(new Error("Couldn't read that video.")); };
+    video.onloadedmetadata = async () => {
+      const dur = video.duration;
+      if (!Number.isFinite(dur) || dur <= 0) {
+        cleanup();
+        return reject(new Error("Video has no readable duration."));
+      }
+      const frames = [];
+      const canvas = document.createElement("canvas");
+      const scale = Math.min(1, maxDim / Math.max(video.videoWidth || 1024, video.videoHeight || 1024));
+      canvas.width = Math.max(1, Math.round((video.videoWidth || 640) * scale));
+      canvas.height = Math.max(1, Math.round((video.videoHeight || 480) * scale));
+      const ctx = canvas.getContext("2d");
+
+      for (let i = 0; i < count; i += 1) {
+        const t = Math.min(dur - 0.05, Math.max(0.05, dur * ((i + 0.5) / count)));
+        await new Promise((res) => {
+          const onSeek = () => { video.removeEventListener("seeked", onSeek); res(); };
+          video.addEventListener("seeked", onSeek);
+          video.currentTime = t;
+        });
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        frames.push({ mime_type: "image/jpeg", data: canvas.toDataURL("image/jpeg", 0.8).split(",")[1] });
+      }
+      cleanup();
+      resolve(frames);
+    };
+  });
+}
+
+// ---------- geolocation ----------
+function getPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error("This browser can't share GPS location."));
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, acc: Math.round(pos.coords.accuracy) }),
+      (err) => reject(new Error(err.code === err.PERMISSION_DENIED ? "Location permission denied. Snap a sign instead." : "Couldn't get GPS location.")),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
+    );
+  });
+}
+
+async function apiPost(path, payload, extraHeaders = {}) {
+  const token = await auth.currentUser.getIdToken();
+  const resp = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...extraHeaders },
+    body: JSON.stringify(payload),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || `Request failed (HTTP ${resp.status}).`);
+  return data;
+}
+
+// ---------- flows ----------
+async function detectByGps() {
+  showAlert("");
+  setStatus("Checking GPS for nearby meters\u2026");
+  $("gps-btn").disabled = true;
+  try {
+    const pos = await getPosition();
+    lastCoords = { lat: pos.lat, lng: pos.lng };
+    const data = await apiPost("/api/curb/meters", { lat: pos.lat, lng: pos.lng });
+    const meters = data.meters || [];
+    if (!data.in_sf) {
+      setStatus("");
+      showAlert("Outside San Francisco — GPS meter database covers SF only. Tap Snap sign or Video sweep for any parking site anywhere.");
+      return;
+    }
+    const first = meters[0];
+    setStatus(meters.length ? `GPS \u00b1${pos.acc} m \u00b7 ${meters.length} active SF meter${meters.length === 1 ? "" : "s"} nearby` : "No active SF meters found right next to GPS.");
+    currentState = {
+      provider_name: first ? `${first.jurisdiction} curb meter` : "SFMTA Meter",
+      zone_id: first ? first.zone_digits : "",
+      address: first ? first.street_address : "",
+      cap: first ? first.cap : null,
+      portal: data.portal,
+      actuate_command: data.actuate_command,
+      sf: data,
+      rules: [],
+      warning: first?.cap?.warning || "",
+      cross_check_warning: null,
+    };
+    renderResults();
+  } catch (err) {
+    setStatus("");
+    showAlert(err.message || "Couldn't detect nearby curb.");
+  } finally {
+    $("gps-btn").disabled = false;
+  }
+}
+
+async function handleMediaUpload(files, isVideo) {
+  const file = files && files[0];
+  if (!file) return;
+  showAlert("");
+  const localKey = localStorage.getItem(STORE.geminiKey) || "";
+  if (!localKey && !serverGeminiConfigured) {
+    openSettings();
+    $("settings-error").textContent = "Paste a free Gemini API key to read parking signs and videos.";
+    $("settings-error").hidden = false;
+    return;
+  }
+  setStatus(isVideo ? "Pulling 3 frames from video & reading sign\u2026" : "Reading parking sign\u2026");
+  try {
+    const images = isVideo ? await extractVideoFrames(file, 3) : [await resizeImageToJpeg(file)];
+    let coords = lastCoords;
+    if (!coords) {
+      try {
+        const p = await getPosition();
+        coords = { lat: p.lat, lng: p.lng };
+        lastCoords = coords;
+      } catch { /* GPS is optional for sign reading */ }
+    }
+    const headers = localKey ? { "X-Gemini-Key": localKey } : {};
+    const data = await apiPost("/api/curb/parse", { images, lat: coords?.lat, lng: coords?.lng, minutes: durationMinutes }, headers);
+    const sign = data.sign || {};
+    currentState = {
+      provider_name: sign.provider_name || "Parking operator",
+      zone_id: sign.zone_id || (data.sf?.meters?.[0]?.zone_digits || ""),
+      rate_text: sign.rate_text || "",
+      confidence: sign.confidence || "",
+      rules: sign.rules || [],
+      warning: sign.warning || "",
+      notes: sign.notes || "",
+      cross_check_warning: data.cross_check_warning || null,
+      portal: data.portal,
+      actuate_command: data.actuate_command,
+      sf: data.sf || { in_sf: false, meters: [] },
+      frames_used: sign.frames_used || 1,
+    };
+    setStatus(isVideo ? `Read ${sign.frames_used} video frames` : "Sign read complete");
+    renderResults();
+  } catch (err) {
+    setStatus("");
+    showAlert(err.message || "Couldn't read that sign.");
+  }
+}
+
+async function handleManual(event) {
+  event.preventDefault();
+  showAlert("");
+  const provider_url = $("manual-url").value.trim();
+  const provider_name = $("manual-provider").value.trim();
+  const zone_id = $("manual-zone").value.trim();
+  if (!provider_url && !provider_name && !zone_id) {
+    return showAlert("Enter a parking website, operator name, or zone ID.");
+  }
+  try {
+    const data = await apiPost("/api/curb/resolve", {
+      provider_url,
+      provider_name,
+      zone_id,
+      minutes: durationMinutes,
+      in_sf: Boolean(currentState?.sf?.in_sf),
+    });
+    currentState = {
+      provider_name: provider_name || (provider_url ? "Parking site" : "Parking payment"),
+      zone_id: data.zone_id || "",
+      portal: data.portal,
+      actuate_command: data.actuate_command,
+      sf: currentState?.sf || { in_sf: false, meters: [] },
+      rules: [],
+    };
+    renderResults();
+  } catch (err) {
+    showAlert(err.message || "Couldn't prepare checkout links.");
+  }
+}
+
+// ---------- rendering ----------
+function selectSfMeter(meter) {
+  currentState.zone_id = meter.zone_digits;
+  currentState.address = meter.street_address;
+  currentState.cap = meter.cap;
+  currentState.warning = meter.cap?.warning || "";
+  currentState.cross_check_warning = null;
+  const primary = currentState.portal?.primary_url || "https://hotspotparking.io/";
+  currentState.actuate_command = `python3 -m agent.tools.park_actuate --url "${primary}" --zone "${meter.zone_digits}" --minutes ${durationMinutes}`;
+  renderResults();
+}
+
+function renderResults() {
+  const s = currentState;
+  const out = $("results");
+  out.replaceChildren();
+  if (!s) { out.hidden = true; return; }
+
+  const stack = el("div", { class: "results-stack" });
+  const card = el("div", { class: "result-card" });
+
+  const head = el(
+    "div",
+    { class: "zone-head" },
+    el("div", {},
+      el("p", { class: "eyebrow" }, s.address ? s.address : (s.confidence ? `${s.confidence} confidence` : "Ready to pay")),
+      el("h2", { class: "zone-provider" }, s.provider_name || "Parking")),
+    s.rate_text ? el("span", { class: "zone-rate" }, s.rate_text) : null
+  );
+  card.append(head);
+
+  if (s.zone_id) {
+    const copyZoneBtn = el("button", { class: "header-chip", type: "button" }, "Copy");
+    copyZoneBtn.addEventListener("click", () => copyText(s.zone_id, copyZoneBtn));
+    card.append(
+      el("div", { class: "zone-box" },
+        el("div", {}, el("span", { class: "zone-id-label" }, "Zone / Meter ID"), el("span", { class: "zone-id-val" }, s.zone_id)),
+        copyZoneBtn)
+    );
+  }
+
+  const car = loadCar();
+  if (car.plate) {
+    const plateLabel = `${car.state ? `${car.state} ` : ""}${car.plate}`;
+    const copyPlateBtn = el("button", { class: "header-chip", type: "button" }, `Copy plate: ${plateLabel}`);
+    copyPlateBtn.addEventListener("click", () => copyText(car.plate, copyPlateBtn, "Plate copied"));
+    card.append(el("div", { class: "copy-pair" }, copyPlateBtn));
+  }
+
+  const links = (s.portal && s.portal.links) || [];
+  if (links.length) {
+    const wrap = el("div", { class: "portal-links" });
+    links.forEach((lk, i) => {
+      const href = safeHttps(lk.url);
+      if (!href) return;
+      wrap.append(
+        el("a", { class: i === 0 ? "btn-maps" : "btn-secondary", href, target: "_blank", rel: "noopener" }, `Open ${lk.label}`, arrowSvg())
+      );
+    });
+    card.append(wrap);
+  }
+
+  if (s.warning) {
+    const cls = s.cap?.level === "bad" ? "danger-strip" : "notice-strip";
+    card.append(el("div", { class: cls, role: "status" }, s.warning));
+  }
+  if (s.cross_check_warning) {
+    card.append(el("div", { class: "notice-strip", role: "status" }, s.cross_check_warning));
+  }
+  if ((s.rules || []).length) {
+    card.append(el("ul", { class: "rule-list" }, ...s.rules.map((r) => el("li", {}, `\u2022 ${r}`))));
+  }
+  if (s.notes) {
+    card.append(el("p", { class: "dialog-note" }, s.notes));
+  }
+
+  if (s.actuate_command) {
+    const copyCmdBtn = el("button", { class: "header-chip", type: "button" }, "Copy");
+    copyCmdBtn.addEventListener("click", () => copyText(s.actuate_command, copyCmdBtn));
+    card.append(
+      el("div", { class: "actuate-box" },
+        el("span", { class: "meta-label" }, "Local browser actuation (stops before Pay)"),
+        el("div", { class: "copy-row" }, el("code", { class: "cmd-code" }, s.actuate_command), copyCmdBtn))
+    );
+  }
+
+  stack.append(card);
+
+  const sfMeters = s.sf?.meters || [];
+  if (sfMeters.length) {
+    const list = el("ul", { class: "meter-list" });
+    for (const m of sfMeters) {
+      const selected = s.zone_id && m.zone_digits === s.zone_id.replace(/\D/g, "");
+      const btn = el(
+        "button",
+        { class: `meter-btn${selected ? " is-selected" : ""}`, type: "button" },
+        el("div", {},
+          el("div", { class: "meter-id" }, m.post_id),
+          el("div", { class: "meter-addr" }, m.street_address)),
+        el("div", { class: "meter-right" },
+          el("span", { class: "meter-dist" }, `${m.distance_meters} m`),
+          el("span", { class: `cap-pill ${m.cap.level}` }, m.cap.label))
+      );
+      btn.addEventListener("click", () => selectSfMeter(m));
+      list.append(el("li", {}, btn));
+    }
+    stack.append(
+      el("div", { class: "meters-sheet" },
+        el("div", { class: "meters-head" },
+          el("span", { class: "meta-label" }, "Nearest SF meters"),
+          el("span", { class: "meta-label" }, "Tap to switch")),
+        list)
+    );
+    stack.append(el("p", { class: "attribution" }, "Source: DataSF Parking Meters"));
+  }
+
+  out.append(stack);
+  out.hidden = false;
+  out.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+// ---------- settings ----------
+function openSettings() {
+  const car = loadCar();
+  $("set-plate").value = car.plate || "";
+  $("set-state").value = car.state || "CA";
+  $("set-vehicle").value = car.vehicle || "";
+  $("set-gemini").value = localStorage.getItem(STORE.geminiKey) || "";
+  $("auto-url").textContent = `${location.origin}/?auto=1`;
+  $("settings-error").hidden = true;
+  $("settings-error").textContent = "";
+  $("settings").showModal();
+}
+
+function saveSettings() {
+  const errBox = $("settings-error");
+  const key = $("set-gemini").value.trim();
+  if (key && !/^[A-Za-z0-9_\-]{20,120}$/.test(key)) {
+    errBox.textContent = "That doesn't look like a valid Gemini API key.";
+    errBox.hidden = false;
+    return;
+  }
+  if (key) localStorage.setItem(STORE.geminiKey, key);
+  else localStorage.removeItem(STORE.geminiKey);
+
+  const plate = $("set-plate").value.trim().toUpperCase();
+  const state = $("set-state").value.trim().toUpperCase() || "CA";
+  const vehicle = $("set-vehicle").value.trim();
+  if (plate || vehicle) localStorage.setItem(STORE.car, JSON.stringify({ plate, state, vehicle }));
+  else localStorage.removeItem(STORE.car);
+
+  renderCarStrip();
+  errBox.hidden = true;
+  $("settings").close();
+}
+
+// ---------- auth & boot ----------
 function inIframe() {
   try { return window.self !== window.top; } catch { return true; }
 }
 
 function renderSignedOut() {
   $("signin-view").hidden = false;
-  $("parking-form").hidden = true;
-  $("summary-bar").hidden = true;
-  $("results").hidden = true;
+  $("app-view").hidden = true;
+  $("settings-btn").hidden = true;
   $("signout-btn").hidden = true;
   $("open-browser").hidden = !inIframe();
 }
 
 function renderSignedIn() {
   $("signin-view").hidden = true;
+  $("app-view").hidden = false;
+  $("settings-btn").hidden = false;
   $("signout-btn").hidden = false;
-  if ($("results").hidden) {
-    $("parking-form").hidden = false;
-    $("summary-bar").hidden = true;
-  } else {
-    $("parking-form").hidden = true;
-    $("summary-bar").hidden = false;
+  $("gmail-car-btn").hidden = !googleClientId;
+  renderCarStrip();
+
+  // Proactive Shortcut hook: opening /?auto=1 (e.g., on CarPlay disconnect) runs GPS immediately.
+  if (new URLSearchParams(location.search).get("auto") === "1" && !currentState) {
+    history.replaceState({}, "", location.pathname);
+    detectByGps();
   }
 }
 
@@ -131,7 +610,7 @@ async function signIn() {
   try {
     await signInWithPopup(auth, new GoogleAuthProvider());
   } catch (err) {
-    const code = err && err.code ? err.code : "";
+    const code = err?.code || "";
     if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return;
     $("open-browser").hidden = false;
     showAlert(
@@ -142,303 +621,50 @@ async function signIn() {
   }
 }
 
-// ---------- recent destinations ----------
-function loadRecents() {
-  try {
-    const arr = JSON.parse(localStorage.getItem(STORE.recents) || "[]");
-    return Array.isArray(arr) ? arr.filter((s) => typeof s === "string" && s.trim()).slice(0, MAX_RECENTS) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveRecent(dest) {
-  const clean = dest.trim();
-  if (!clean) return;
-  const list = [clean, ...loadRecents().filter((d) => d.toLowerCase() !== clean.toLowerCase())].slice(0, MAX_RECENTS);
-  localStorage.setItem(STORE.recents, JSON.stringify(list));
-  localStorage.setItem(STORE.dest, clean);
-  renderRecents();
-}
-
-function renderRecents() {
-  const list = loadRecents();
-  const container = $("recent-list");
-  container.replaceChildren();
-  if (!list.length) {
-    $("recent-row").hidden = true;
-    return;
-  }
-  for (const dest of list) {
-    const btn = el("button", { class: "recent-btn", type: "button", title: dest }, dest);
-    btn.addEventListener("click", () => {
-      $("destination").value = dest;
-      $("destination").focus();
-    });
-    container.append(btn);
-  }
-  $("recent-row").hidden = false;
-}
-
-// ---------- mode & duration ----------
-function setMode(next) {
-  mode = next;
-  $("mode-now").setAttribute("aria-pressed", String(next === "leave_now"));
-  $("mode-arrive").setAttribute("aria-pressed", String(next === "arrive_by"));
-  $("arrive-fields").hidden = next !== "arrive_by";
-  if (next === "arrive_by" && !$("target-arrival").value) {
-    $("target-arrival").value = defaultArrivalLocal();
-  }
-}
-
-function setDuration(mins) {
-  durationMinutes = mins;
-  for (const chip of document.querySelectorAll("#duration-picks .pick-chip")) {
-    chip.setAttribute("aria-pressed", String(Number(chip.dataset.min) === mins));
-  }
-}
-
-// ---------- location ----------
-function clearOriginCoords() {
-  originCoords = null;
-  $("locate-btn").classList.remove("is-active");
-  $("origin-note").hidden = true;
-  $("origin").placeholder = "From (optional, for ETA)";
-}
-
-function useMyLocation() {
-  showAlert("");
-  if (!navigator.geolocation) {
-    showAlert("This browser can't share your location. Type a starting address instead.");
-    return;
-  }
-  const btn = $("locate-btn");
-  btn.disabled = true;
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      originCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-      $("origin").value = "";
-      $("origin").placeholder = "Current location";
-      $("locate-btn").classList.add("is-active");
-      $("origin-note-text").textContent = `Using GPS (\u00b1${Math.round(pos.coords.accuracy)} m)`;
-      $("origin-note").hidden = false;
-      btn.disabled = false;
-    },
-    (err) => {
-      btn.disabled = false;
-      showAlert(
-        err.code === err.PERMISSION_DENIED
-          ? "Location permission was denied. Type a starting address instead."
-          : "Couldn't get your location. Type a starting address instead."
-      );
-    },
-    { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
-  );
-}
-
-// ---------- search & render ----------
-async function findParking(event) {
-  event.preventDefault();
-  showAlert("");
-  const destination = $("destination").value.trim();
-  const originText = $("origin").value.trim();
-  const origin = originCoords || originText || null;
-  if (!destination) return showAlert("Enter a venue or address to find parking near.");
-  if (mode === "arrive_by" && !$("target-arrival").value) {
-    return showAlert("Pick your target arrival date and time.");
-  }
-
-  saveRecent(destination);
-  const btn = $("find-btn");
-  btn.disabled = true;
-  btn.textContent = "Checking traffic & garages\u2026";
-  try {
-    const token = await auth.currentUser.getIdToken();
-    const payload = {
-      destination,
-      origin,
-      mode,
-      duration_minutes: durationMinutes,
-      // Signed UTC offset in minutes (PST = -480), opposite of Date.getTimezoneOffset().
-      tz_offset_minutes: -new Date().getTimezoneOffset(),
-      target_arrival: mode === "arrive_by" ? $("target-arrival").value : null,
-      buffer_minutes: 15,
-    };
-    const resp = await fetch("/api/parking", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify(payload),
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data.error || `Request failed (HTTP ${resp.status}).`);
-    renderResults(data);
-  } catch (err) {
-    showAlert(err.message || "Something went wrong. Try again.");
-  } finally {
-    btn.disabled = false;
-    btn.textContent = "Find parking";
-  }
-}
-
-function garageItem(g) {
-  const pwUrl = safeHttps(g.parkwhiz_url);
-  const shUrl = safeHttps(g.spothero_url);
-  const driveUrl = safeHttps(g.drive_url);
-  const mapsUrl = safeHttps(g.maps_uri);
-
-  const metaParts = [];
-  if (g.open_now === true) metaParts.push(el("span", { class: "status-pill open" }, "Open now"));
-  else if (g.open_now === false) metaParts.push(el("span", { class: "status-pill closed" }, "Closed now"));
-  if (g.rating != null) {
-    const count = g.rating_count ? ` (${Number(g.rating_count).toLocaleString()})` : "";
-    metaParts.push(el("span", { class: "rating-text" }, `${Number(g.rating).toFixed(1)} \u2605${count}`));
-  }
-
-  const actions = [];
-  if (pwUrl) actions.push(el("a", { class: "action-link primary-link", href: pwUrl, target: "_blank", rel: "noopener" }, "ParkWhiz", arrowSvg()));
-  if (shUrl) actions.push(el("a", { class: "action-link primary-link", href: shUrl, target: "_blank", rel: "noopener" }, "SpotHero", arrowSvg()));
-  if (driveUrl) actions.push(el("a", { class: "action-link", href: driveUrl, target: "_blank", rel: "noopener" }, "Drive", arrowSvg()));
-  if (mapsUrl) actions.push(el("a", { class: "action-link", href: mapsUrl, target: "_blank", rel: "noopener" }, "Place", arrowSvg()));
-
-  return el(
-    "li",
-    { class: "garage-row" },
-    el(
-      "div",
-      { class: "garage-top" },
-      el(
-        "div",
-        { class: "garage-id" },
-        el("span", { class: "p-badge", "aria-hidden": "true" }, "P"),
-        el("div", {}, el("h3", { class: "garage-name" }, g.name), el("p", { class: "garage-addr" }, g.address))
-      ),
-      el(
-        "div",
-        { class: "walk-col" },
-        el("span", { class: "walk-min" }, `${g.walk_estimated ? "~" : ""}${g.walk_minutes} min`),
-        el("span", { class: "walk-sub" }, `walk \u00b7 ${g.walk_miles} mi`)
-      )
-    ),
-    metaParts.length ? el("div", { class: "garage-meta" }, ...metaParts) : null,
-    actions.length ? el("div", { class: "garage-actions" }, ...actions) : null
-  );
-}
-
-function renderResults(data) {
-  const dest = data.destination || {};
-  const win = data.window || {};
-  const drive = data.drive;
-  const garages = data.garages || [];
-
-  $("summary-bar-dest").textContent = dest.name || "Destination";
-  $("summary-bar-meta").textContent = `${durationLabel(win.duration_minutes || durationMinutes)} \u00b7 ${win.short_display || ""}`;
-  $("summary-bar").hidden = false;
-  $("parking-form").hidden = true;
-
-  let timingText = "";
-  let late = false;
-  if (drive) {
-    if (data.mode === "arrive_by" && drive.leave_by_time) {
-      if (drive.leave_by_past) {
-        timingText = `Leave now (${drive.minutes} min drive \u00b7 ${drive.miles} mi) \u2014 past target buffer`;
-        late = true;
-      } else {
-        timingText = `Leave by ${drive.leave_by_time} \u00b7 ${drive.minutes} min drive \u00b7 ${drive.miles} mi`;
-      }
-    } else if (drive.eta_display) {
-      timingText = `Leave now \u00b7 ${drive.minutes} min drive (${drive.miles} mi) \u00b7 arrive ~${drive.eta_display}`;
-    }
-  } else {
-    timingText = `${durationLabel(win.duration_minutes || durationMinutes)} window \u00b7 add starting point for live ETA`;
-  }
-
-  const pwHref = safeHttps(data.links && data.links.parkwhiz);
-  const shHref = safeHttps(data.links && data.links.spothero);
-
-  const stack = el("div", { class: "results-stack" });
-  stack.append(
-    el(
-      "div",
-      { class: "window-result" },
-      el("p", { class: "eyebrow" }, "Booking window"),
-      el("h2", { class: "window-headline" }, win.display || ""),
-      el("p", { class: `window-meta${late ? " is-late" : ""}` }, timingText),
-      el(
-        "div",
-        { class: "cta-pair" },
-        pwHref ? el("a", { class: "btn-maps", href: pwHref, target: "_blank", rel: "noopener" }, "ParkWhiz", arrowSvg()) : null,
-        shHref ? el("a", { class: "btn-secondary", href: shHref, target: "_blank", rel: "noopener" }, "SpotHero", arrowSvg()) : null
-      ),
-      el("p", { class: "honest-note" }, "Live prices and open spots load directly on ParkWhiz and SpotHero.")
-    )
-  );
-
-  if ((data.warnings || []).length) {
-    stack.append(el("div", { class: "notice-strip", role: "status" }, ...data.warnings.map((w) => el("p", {}, w))));
-  }
-
-  if (garages.length) {
-    stack.append(
-      el(
-        "div",
-        { class: "garages-sheet" },
-        el(
-          "div",
-          { class: "garages-head" },
-          el("span", { class: "meta-label" }, "Nearby car garages"),
-          el("span", { class: "meta-label" }, `${garages.length} by walk`)
-        ),
-        el("ol", { class: "garage-list" }, ...garages.map(garageItem))
-      )
-    );
-  } else {
-    stack.append(
-      el("div", { class: "notice-strip", role: "status" }, el("p", {}, "No car garages found within 1 km. Try the ParkWhiz or SpotHero links above."))
-    );
-  }
-
-  stack.append(el("p", { class: "attribution" }, "Google Maps"));
-  const out = $("results");
-  out.replaceChildren(stack);
-  out.hidden = false;
-  window.scrollTo({ top: 0, behavior: "smooth" });
-}
-
-function editSearch() {
-  $("parking-form").hidden = false;
-  $("summary-bar").hidden = true;
-}
-
-// ---------- boot ----------
 async function boot() {
   applyTheme(localStorage.getItem(STORE.theme));
   $("theme-toggle").addEventListener("click", toggleTheme);
   $("signin-btn").addEventListener("click", signIn);
-  $("signout-btn").addEventListener("click", () => signOut(auth));
-
-  $("locate-btn").addEventListener("click", useMyLocation);
-  $("clear-origin-btn").addEventListener("click", clearOriginCoords);
-  $("origin").addEventListener("input", () => {
-    if ($("origin").value.trim()) clearOriginCoords();
+  $("signout-btn").addEventListener("click", () => {
+    gmailToken = null;
+    gmailTokenExp = 0;
+    signOut(auth);
   });
+  $("settings-btn").addEventListener("click", openSettings);
+  $("edit-car-btn").addEventListener("click", openSettings);
+  $("gmail-car-btn").addEventListener("click", pullCarFromGmail);
+  $("save-settings").addEventListener("click", saveSettings);
+  $("clear-gemini").addEventListener("click", () => {
+    localStorage.removeItem(STORE.geminiKey);
+    $("set-gemini").value = "";
+  });
+  $("copy-auto-url").addEventListener("click", () => copyText(`${location.origin}/?auto=1`, $("copy-auto-url")));
 
-  $("mode-now").addEventListener("click", () => setMode("leave_now"));
-  $("mode-arrive").addEventListener("click", () => setMode("arrive_by"));
+  $("gps-btn").addEventListener("click", detectByGps);
+  $("photo-input").addEventListener("change", (e) => handleMediaUpload(e.target.files, false));
+  $("video-input").addEventListener("change", (e) => handleMediaUpload(e.target.files, true));
+  $("manual-form").addEventListener("submit", handleManual);
+
   for (const chip of document.querySelectorAll("#duration-picks .pick-chip")) {
-    chip.addEventListener("click", () => setDuration(Number(chip.dataset.min)));
+    chip.addEventListener("click", () => {
+      durationMinutes = Number(chip.dataset.min);
+      for (const c of document.querySelectorAll("#duration-picks .pick-chip")) {
+        c.setAttribute("aria-pressed", String(Number(c.dataset.min) === durationMinutes));
+      }
+      if (currentState?.actuate_command) {
+        currentState.actuate_command = currentState.actuate_command.replace(/--minutes \d+/, `--minutes ${durationMinutes}`);
+        renderResults();
+      }
+    });
   }
-
-  $("edit-btn").addEventListener("click", editSearch);
-  $("parking-form").addEventListener("submit", findParking);
-
-  $("destination").value = localStorage.getItem(STORE.dest) || "";
-  renderRecents();
 
   try {
     const resp = await fetch("/api/config");
-    const { firebase } = await resp.json();
-    if (!firebase || !firebase.apiKey) throw new Error("missing config");
-    auth = getAuth(initializeApp(firebase));
+    const cfg = await resp.json();
+    if (!cfg.firebase?.apiKey) throw new Error("missing config");
+    googleClientId = cfg.googleClientId || "";
+    serverGeminiConfigured = Boolean(cfg.serverGeminiConfigured);
+    auth = getAuth(initializeApp(cfg.firebase));
   } catch {
     showAlert("The app isn't configured for sign-in yet.");
     return;

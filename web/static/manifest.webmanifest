@@ -1,7 +1,7 @@
 {
-  "name": "Park Ahead",
-  "short_name": "Park Ahead",
-  "description": "Compute your parking window from live traffic, compare nearby garages by walk time, and open pre-filled ParkWhiz and SpotHero links.",
+  "name": "Curb Pay",
+  "short_name": "Curb Pay",
+  "description": "On-the-go curb and lot parking: GPS meter lookup, photo/video sign reader for any parking site, Gmail car details, and local Playwright actuation.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#faf8f5",

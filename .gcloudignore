@@ -1,0 +1,18 @@
+# Uploaded to Cloud Run: source + firebase-applet-config.json (public web config).
+# Never uploaded: git history, local secrets, personal outputs.
+.git/
+.github/
+.gitignore
+.gcloudignore
+.env
+.env.*
+__pycache__/
+*.pyc
+data/
+traces/
+outputs/
+.venv/
+venv/
+.cache/
+coverage/
+*.map

@@ -1,0 +1,10 @@
+{
+  "name": "Errand Run",
+  "short_name": "Errands",
+  "description": "Errands along your drive: open stores, Best Buy stock, parking, one tap to Google Maps.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f8fc",
+  "theme_color": "#1a73e8",
+  "icons": [{ "src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

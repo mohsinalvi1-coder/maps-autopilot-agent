@@ -20,6 +20,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Byte-compile all sources
-        run: python -m compileall -q agent config.py main.py
+        run: python -m compileall -q agent web config.py main.py
       - name: Run eval suite (no API keys, no network)
         run: python main.py --mode eval

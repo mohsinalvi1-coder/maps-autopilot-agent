@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1a73e8">
+  <title>Errand Run</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <h1><img src="/static/icon.svg" alt="" width="28" height="28"> Errand Run</h1>
+    <div class="bar-actions">
+      <button id="settings-btn" class="icon-btn" type="button" aria-label="Settings" hidden>&#9881;</button>
+      <button id="signout-btn" class="text-btn" type="button" hidden>Sign out</button>
+    </div>
+  </header>
+
+  <div id="alert" class="alert" role="alert" hidden></div>
+
+  <main>
+    <section id="signin-view" class="card" hidden>
+      <h2>Errands on the way</h2>
+      <p>Tell it where you're driving and what you need. It finds stores that are open along your route, checks Best Buy stock when you ask, shows parking, and hands the trip to Google Maps.</p>
+      <button id="signin-btn" class="primary" type="button">Sign in with Google</button>
+      <a id="open-browser" class="secondary-link" href="/" target="_blank" rel="noopener" hidden>Open in browser to sign in</a>
+    </section>
+
+    <form id="plan-form" class="card" hidden novalidate>
+      <label class="field">
+        <span>Starting from</span>
+        <div class="row">
+          <input id="origin" name="origin" type="text" autocomplete="street-address" placeholder="Address or place" maxlength="300">
+          <button id="locate-btn" class="secondary" type="button">Use my location</button>
+        </div>
+        <small id="origin-note" class="note" hidden></small>
+      </label>
+
+      <label class="field">
+        <span>Going to</span>
+        <input id="destination" name="destination" type="text" autocomplete="street-address" placeholder="Address or place" maxlength="300" required>
+      </label>
+
+      <fieldset class="field">
+        <legend>Errands (up to 5)</legend>
+        <ol id="errands" class="errands"></ol>
+        <button id="add-errand" class="text-btn" type="button">+ Add errand</button>
+      </fieldset>
+
+      <button id="plan-btn" class="primary" type="submit">Plan my run</button>
+    </form>
+
+    <section id="results" hidden aria-live="polite"></section>
+  </main>
+
+  <dialog id="settings">
+    <form method="dialog" class="dialog-body">
+      <h2>Settings</h2>
+      <label class="field">
+        <span>Best Buy API key</span>
+        <input id="bb-key" type="password" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Paste your key">
+        <small class="note">Stays on this phone and is sent only with your own plan requests. Get a free key at developer.bestbuy.com.</small>
+      </label>
+      <div class="row end">
+        <button id="bb-clear" class="text-btn" type="button">Remove key</button>
+        <button id="bb-save" class="primary small" type="button">Save</button>
+      </div>
+      <button class="text-btn close" value="close">Close</button>
+    </form>
+  </dialog>
+
+  <template id="errand-row">
+    <li class="errand">
+      <input class="errand-query" type="text" maxlength="80" placeholder="e.g. pharmacy, HDMI cable" aria-label="Errand">
+      <label class="check"><input class="errand-bb" type="checkbox"> Check Best Buy stock</label>
+      <button class="remove icon-btn" type="button" aria-label="Remove errand">&times;</button>
+    </li>
+  </template>
+
+  <footer class="foot">Places and routes from Google Maps. Stock from Best Buy. Read-only: nothing is bought or reserved.</footer>
+</body>
+</html>

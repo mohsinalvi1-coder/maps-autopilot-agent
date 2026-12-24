@@ -4,3 +4,5 @@ data/
 traces/
 outputs/
 .env
+# Project-specific Firebase web config (deploy-time only; see README)
+firebase-applet-config.json

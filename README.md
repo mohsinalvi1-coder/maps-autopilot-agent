@@ -39,6 +39,7 @@ On-the-go curb and lot parking that works with **any** parking website or operat
 | [`agent/tools/curb_pay.py`](agent/tools/curb_pay.py) | DataSF lookup, cap-color alerts, multi-frame Gemini sign parser, universal portal resolver, Gmail plate extractor. |
 | [`agent/tools/car_profile.py`](agent/tools/car_profile.py) | Local read-only Gmail helper writing gitignored `data/car_profile.json`. |
 | [`agent/tools/park_actuate.py`](agent/tools/park_actuate.py) | Headed Playwright actuation runner for any parking URL; stops before Pay. |
+| [`android-auto/`](android-auto/) | Kotlin Android Auto companion (`androidx.car.app` POI category) showing nearby SF meters and cap warnings with a **Pay on phone** handoff. |
 | [`web/`](web/) | Phone-first web app with Google Sign-In, camera/video capture, and proactive `?auto=1`. |
 
 ## Why you can trust it

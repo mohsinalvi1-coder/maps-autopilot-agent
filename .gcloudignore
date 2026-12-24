@@ -16,3 +16,4 @@ venv/
 .cache/
 coverage/
 *.map
+android-auto/

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Curb Pay</string>
+    <string name="car_app_label">Curb Pay</string>
+    <string name="notif_channel_id">curb_pay_handoff</string>
+    <string name="notif_channel_name">Parking Checkout Handoff</string>
+    <string name="notif_channel_desc">Opens Curb Pay or the parking site on your phone to finish checkout.</string>
+</resources>

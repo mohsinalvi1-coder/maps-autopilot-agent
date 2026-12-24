@@ -7,6 +7,8 @@ Demonstrates how to test an agentic system BEFORE trusting it with real-world ac
 4. Maps address auditing: Distinguishes street addresses, fuzzy venues, and virtual links.
 5. Zero-hallucination routing guardrail: Never mocks ETAs when GOOGLE_MAPS_API_KEY is unset.
 6. Observability: Tool executions emit structured JSONL trace events.
+7. Errand Run (agent/evals_errand_run.py): API-only detours, verified-stock ranking,
+   Maps error latching, and Firebase sign-in token checks.
 """
 
 from pathlib import Path
@@ -249,6 +251,13 @@ class AgentEvals(unittest.TestCase):
 
 
 def run_eval_suite() -> bool:
-    suite = unittest.defaultTestLoader.loadTestsFromTestCase(AgentEvals)
+    from agent.evals_errand_run import ErrandRunEvals
+    from agent.evals_park_ahead import ParkAheadEvals
+    from agent.evals_curb_pay import CurbPayEvals
+
+    loader = unittest.defaultTestLoader
+    suite = unittest.TestSuite(
+        [loader.loadTestsFromTestCase(AgentEvals), loader.loadTestsFromTestCase(ErrandRunEvals), loader.loadTestsFromTestCase(ParkAheadEvals), loader.loadTestsFromTestCase(CurbPayEvals)]
+    )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     return result.wasSuccessful()

@@ -1,0 +1,10 @@
+{
+  "name": "Curb Pay",
+  "short_name": "Curb Pay",
+  "description": "On-the-go curb and lot parking: GPS meter lookup, photo/video sign reader for any parking site, Gmail car details, and local Playwright actuation.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#faf8f5",
+  "theme_color": "#faf8f5",
+  "icons": [{ "src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#faf8f5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141312" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="Identify any street meter or parking site by GPS, photo, or quick video sweep, pull your plate from Gmail, and launch checkout or local browser actuation.">
+  <title>Curb Pay</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <h1 class="wordmark">
+        <img src="/static/icon.svg" alt="" width="24" height="24">
+        <span>Curb Pay</span>
+      </h1>
+      <div class="header-actions">
+        <button id="theme-toggle" class="header-chip" type="button" aria-label="Toggle color theme">Dark</button>
+        <button id="settings-btn" class="icon-btn" type="button" aria-label="Settings" title="Settings" hidden>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.66.09 1.24.53 1.51 1.15.08.18.12.38.12.58v.54c0 .77-.44 1.47-1.13 1.81-.17.08-.34.13-.5.15H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+        <button id="signout-btn" class="text-btn" type="button" hidden>Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell main">
+    <div id="alert" class="alert" role="alert" hidden></div>
+
+    <section id="signin-view" class="signin-panel" hidden>
+      <div class="signin-card">
+        <div class="route-mark" aria-hidden="true">
+          <svg viewBox="0 0 320 64" width="320" height="64" fill="none">
+            <path d="M22 34 H156" class="route-svg-line" stroke-width="3" stroke-linecap="round"/>
+            <path d="M156 34 H296" class="route-svg-walk" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 7"/>
+            <circle cx="22" cy="34" r="6" class="route-svg-origin" stroke-width="2.5"/>
+            <rect x="141" y="19" width="30" height="30" rx="6" class="route-svg-pbox"/>
+            <text x="156" y="40" text-anchor="middle" class="route-svg-ptext">P</text>
+            <rect x="275" y="21" width="34" height="26" rx="5" class="route-svg-dest"/>
+            <text x="292" y="38" text-anchor="middle" class="route-svg-ptext-sm">ID</text>
+          </svg>
+        </div>
+        <p class="eyebrow">Any curb, any operator</p>
+        <h2 class="signin-title">Park, detect the zone, and pay without squinting at signs.</h2>
+        <p class="signin-lead">Use GPS for instant SF curb meters and cap-color warnings, snap a sign photo or quick video sweep for any parking site, pull your plate from Gmail, and hand off to checkout or local browser actuation.</p>
+        <button id="signin-btn" class="btn-primary btn-google" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M21.35 11.1h-9.18v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"/>
+          </svg>
+          <span>Sign in with Google</span>
+        </button>
+        <a id="open-browser" class="inline-link" href="/" target="_blank" rel="noopener" hidden>Open in browser to sign in</a>
+      </div>
+
+      <dl class="facts-strip">
+        <div class="fact">
+          <dt>No-photo SF</dt>
+          <dd>Live DataSF meter lookup finds post IDs and flags yellow/red curbs.</dd>
+        </div>
+        <div class="fact">
+          <dt>Any operator</dt>
+          <dd>Photo or video extracts the printed URL, zone ID, rate, and rules.</dd>
+        </div>
+        <div class="fact">
+          <dt>Local actuation</dt>
+          <dd>Companion Playwright runner fills any site and stops before Pay.</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section id="app-view" class="planner" hidden>
+      <div class="capture-sheet">
+        <button id="gps-btn" class="btn-primary capture-primary" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <circle cx="12" cy="12" r="8"/>
+            <path d="M12 2v2M12 20v2M2 12h2M20 12h2"/>
+          </svg>
+          <span>Auto-detect my curb</span>
+        </button>
+
+        <div class="capture-pair">
+          <label class="btn-secondary capture-btn" for="photo-input">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+              <circle cx="12" cy="13" r="4"/>
+            </svg>
+            <span>Snap sign</span>
+          </label>
+          <input id="photo-input" class="sr-only" type="file" accept="image/*" capture="environment">
+
+          <label class="btn-secondary capture-btn" for="video-input">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="23 7 16 12 23 17 23 7"/>
+              <rect x="1" y="5" width="15" height="14" rx="2"/>
+            </svg>
+            <span>Video sweep</span>
+          </label>
+          <input id="video-input" class="sr-only" type="file" accept="video/*" capture="environment">
+        </div>
+
+        <div class="duration-row">
+          <span class="meta-label">Time</span>
+          <div id="duration-picks" class="chip-grid-4" role="group" aria-label="Parking duration">
+            <button class="pick-chip" type="button" data-min="30" aria-pressed="false">30m</button>
+            <button class="pick-chip" type="button" data-min="60" aria-pressed="true">1 hr</button>
+            <button class="pick-chip" type="button" data-min="120" aria-pressed="false">2 hr</button>
+            <button class="pick-chip" type="button" data-min="180" aria-pressed="false">3 hr</button>
+          </div>
+        </div>
+
+        <p id="status-note" class="status-note" hidden></p>
+      </div>
+
+      <div class="car-strip">
+        <div class="car-info">
+          <span class="meta-label">Car</span>
+          <span id="car-summary" class="car-text">No plate saved</span>
+        </div>
+        <div class="car-actions">
+          <button id="gmail-car-btn" class="mini-link" type="button" hidden>Pull Gmail</button>
+          <button id="edit-car-btn" class="mini-link" type="button">Edit</button>
+        </div>
+      </div>
+
+      <details id="manual-panel" class="manual-panel">
+        <summary class="manual-summary">Enter any parking site or zone manually</summary>
+        <form id="manual-form" class="manual-body" novalidate>
+          <label class="field">
+            <span class="meta-label">Parking website (optional)</span>
+            <input id="manual-url" type="url" placeholder="https://..." maxlength="300">
+          </label>
+          <div class="manual-row">
+            <label class="field">
+              <span class="meta-label">Operator</span>
+              <input id="manual-provider" type="text" placeholder="e.g. Passport, HotSpot" maxlength="60">
+            </label>
+            <label class="field">
+              <span class="meta-label">Zone / ID</span>
+              <input id="manual-zone" type="text" placeholder="e.g. 44001250" maxlength="24">
+            </label>
+          </div>
+          <button class="btn-secondary submit-btn" type="submit">Prepare checkout</button>
+        </form>
+      </details>
+
+      <section id="results" hidden aria-live="polite"></section>
+    </section>
+  </main>
+
+  <dialog id="settings">
+    <form method="dialog" class="dialog-body">
+      <div class="dialog-head">
+        <h2>Settings</h2>
+        <button class="icon-btn" value="close" aria-label="Close settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <section class="dialog-section">
+        <h3>Your car (stored on this phone)</h3>
+        <div class="manual-row">
+          <label class="field">
+            <span class="meta-label">Plate</span>
+            <input id="set-plate" type="text" autocomplete="off" maxlength="12" placeholder="8ABC123">
+          </label>
+          <label class="field">
+            <span class="meta-label">State</span>
+            <input id="set-state" type="text" autocomplete="off" maxlength="2" placeholder="CA">
+          </label>
+        </div>
+        <label class="field">
+          <span class="meta-label">Vehicle (optional)</span>
+          <input id="set-vehicle" type="text" autocomplete="off" maxlength="60" placeholder="2023 Honda Civic">
+        </label>
+      </section>
+
+      <section class="dialog-section">
+        <h3>Gemini API key (for photo &amp; video)</h3>
+        <input id="set-gemini" type="password" autocomplete="off" spellcheck="false" maxlength="120" placeholder="Paste Gemini key">
+        <p class="dialog-note">Stays on this device and is sent only with your sign scans. Leave blank if using GPS-only mode.</p>
+      </section>
+
+      <section class="dialog-section">
+        <h3>Proactive trigger (CarPlay / Bluetooth)</h3>
+        <p class="dialog-note">In iOS Shortcuts &rarr; Automation &rarr; <strong>When CarPlay disconnects</strong> (or Bluetooth disconnects), add <strong>Open URL</strong>:</p>
+        <div class="copy-row">
+          <code id="auto-url" class="cmd-code"></code>
+          <button id="copy-auto-url" class="header-chip" type="button">Copy</button>
+        </div>
+      </section>
+
+      <p id="settings-error" class="inline-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="clear-gemini" class="text-btn muted-btn" type="button">Clear key</button>
+        <button id="save-settings" class="btn-primary small" type="button">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <span>DataSF</span>
+      <span aria-hidden="true">&middot;</span>
+      <span>Any parking site</span>
+      <span aria-hidden="true">&middot;</span>
+      <span>Stops before Pay</span>
+    </div>
+  </footer>
+</body>
+</html>

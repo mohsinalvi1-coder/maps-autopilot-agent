@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#1a73e8">
+  <meta name="theme-color" content="#faf8f5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#141312" media="(prefers-color-scheme: dark)">
+  <meta name="description" content="Find open stops along your drive, check Best Buy stock when needed, compare parking, and hand the route to Google Maps.">
   <title>Errand Run</title>
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
   <link rel="manifest" href="/static/manifest.webmanifest">
@@ -11,46 +13,165 @@
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
-  <header class="bar">
-    <h1><img src="/static/icon.svg" alt="" width="28" height="28"> Errand Run</h1>
-    <div class="bar-actions">
-      <button id="settings-btn" class="icon-btn" type="button" aria-label="Settings" hidden>&#9881;</button>
-      <button id="signout-btn" class="text-btn" type="button" hidden>Sign out</button>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <h1 class="wordmark">
+        <img src="/static/icon.svg" alt="" width="24" height="24">
+        <span>Errand Run</span>
+      </h1>
+      <div class="header-actions">
+        <button id="theme-toggle" class="header-chip" type="button" aria-label="Toggle color theme">Dark</button>
+        <button id="settings-btn" class="icon-btn" type="button" aria-label="Settings" title="Settings" hidden>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.66.09 1.24.53 1.51 1.15.08.18.12.38.12.58v.54c0 .77-.44 1.47-1.13 1.81-.17.08-.34.13-.5.15H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+        <button id="signout-btn" class="text-btn" type="button" hidden>Sign out</button>
+      </div>
     </div>
   </header>
 
-  <div id="alert" class="alert" role="alert" hidden></div>
+  <main class="shell main">
+    <div id="alert" class="alert" role="alert" hidden></div>
 
-  <main>
-    <section id="signin-view" class="card" hidden>
-      <h2>Errands on the way</h2>
-      <p>Tell it where you're driving and what you need. It finds stores that are open along your route, checks Best Buy stock when you ask, shows parking, and hands the trip to Google Maps.</p>
-      <button id="signin-btn" class="primary" type="button">Sign in with Google</button>
-      <a id="open-browser" class="secondary-link" href="/" target="_blank" rel="noopener" hidden>Open in browser to sign in</a>
+    <section id="signin-view" class="signin-panel" hidden>
+      <div class="signin-card">
+        <div class="route-mark" aria-hidden="true">
+          <svg viewBox="0 0 320 68" width="320" height="68" fill="none">
+            <path d="M22 44 C82 14, 150 56, 212 30 C248 15, 276 22, 298 22" class="route-svg-line" stroke-width="3" stroke-linecap="round"/>
+            <circle cx="22" cy="44" r="6" class="route-svg-origin" stroke-width="2.5"/>
+            <circle cx="116" cy="36" r="5" class="route-svg-stop" stroke-width="2"/>
+            <circle cx="212" cy="30" r="5" class="route-svg-stop" stroke-width="2"/>
+            <circle cx="298" cy="22" r="7.5" class="route-svg-dest"/>
+            <circle cx="298" cy="22" r="2.5" class="route-svg-inner"/>
+          </svg>
+        </div>
+        <p class="eyebrow">Route-first errand planner</p>
+        <h2 class="signin-title">Stops that fit the drive you&rsquo;re already taking.</h2>
+        <p class="signin-lead">Enter your route, pick what you need, and get open stops ordered by real detour time&mdash;with parking and optional Best Buy stock checks before handing off to Google Maps.</p>
+        <button id="signin-btn" class="btn-primary btn-google" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M21.35 11.1h-9.18v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"/>
+          </svg>
+          <span>Sign in with Google</span>
+        </button>
+        <a id="open-browser" class="inline-link" href="/" target="_blank" rel="noopener" hidden>Open in browser to sign in</a>
+      </div>
+
+      <dl class="facts-strip">
+        <div class="fact">
+          <dt>Open now</dt>
+          <dd>Searches live along your route polyline and excludes closed places.</dd>
+        </div>
+        <div class="fact">
+          <dt>Real detours</dt>
+          <dd>Every extra-minute estimate comes from Google Maps routing summaries.</dd>
+        </div>
+        <div class="fact">
+          <dt>Read-only</dt>
+          <dd>Compares stock and parking only. Never buys, reserves, or books.</dd>
+        </div>
+      </dl>
     </section>
 
-    <form id="plan-form" class="card" hidden novalidate>
-      <label class="field">
-        <span>Starting from</span>
-        <div class="row">
-          <input id="origin" name="origin" type="text" autocomplete="street-address" placeholder="Address or place" maxlength="300">
-          <button id="locate-btn" class="secondary" type="button">Use my location</button>
+    <div id="route-bar" class="route-bar" hidden>
+      <div class="route-bar-text">
+        <p id="route-bar-trip" class="route-bar-trip"></p>
+        <p id="route-bar-meta" class="route-bar-meta"></p>
+      </div>
+      <button id="edit-route-btn" class="header-chip" type="button">Edit</button>
+    </div>
+
+    <form id="plan-form" class="planner" hidden novalidate>
+      <section class="route-sheet" aria-label="Route">
+        <div class="route-rail" aria-hidden="true">
+          <span class="rail-dot origin"></span>
+          <span class="rail-line"></span>
+          <span class="rail-dot dest"></span>
         </div>
-        <small id="origin-note" class="note" hidden></small>
-      </label>
 
-      <label class="field">
-        <span>Going to</span>
-        <input id="destination" name="destination" type="text" autocomplete="street-address" placeholder="Address or place" maxlength="300" required>
-      </label>
+        <div class="route-fields">
+          <div class="route-input-row">
+            <label class="sr-only" for="origin">Starting from</label>
+            <input id="origin" name="origin" type="text" autocomplete="street-address" placeholder="Choose starting point" maxlength="300">
+            <button id="locate-btn" class="input-action" type="button" aria-label="Use my location" title="Use my location">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"/>
+                <circle cx="12" cy="12" r="8"/>
+                <path d="M12 2v2M12 20v2M2 12h2M20 12h2"/>
+              </svg>
+            </button>
+          </div>
+          <p id="origin-note" class="origin-note" hidden>
+            <span id="origin-note-text"></span>
+            <button id="clear-origin-btn" class="mini-link" type="button">Clear</button>
+          </p>
 
-      <fieldset class="field">
-        <legend>Errands (up to 5)</legend>
-        <ol id="errands" class="errands"></ol>
-        <button id="add-errand" class="text-btn" type="button">+ Add errand</button>
-      </fieldset>
+          <div class="route-divider"></div>
 
-      <button id="plan-btn" class="primary" type="submit">Plan my run</button>
+          <div class="route-input-row">
+            <label class="sr-only" for="destination">Going to</label>
+            <input id="destination" name="destination" type="text" autocomplete="street-address" placeholder="Choose destination" maxlength="300" required>
+            <button id="swap-btn" class="input-action" type="button" aria-label="Swap start and destination" title="Swap start and destination">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 16V4M7 4l-3 3M7 4l3 3"/>
+                <path d="M17 8v12M17 20l-3-3M17 20l3-3"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <div id="recent-row" class="recent-row" hidden>
+        <span class="meta-label">Recent</span>
+        <div id="recent-list" class="recent-list"></div>
+      </div>
+
+      <section class="stops-sheet" aria-label="Errands">
+        <div class="sheet-head">
+          <span class="meta-label">Stops along the way</span>
+          <span id="errand-count" class="count-label">0 / 5</span>
+        </div>
+
+        <div id="quick-picks" class="chip-grid" role="group" aria-label="Common stops">
+          <button class="pick-chip" type="button" data-query="pharmacy">Pharmacy</button>
+          <button class="pick-chip" type="button" data-query="groceries">Groceries</button>
+          <button class="pick-chip" type="button" data-query="hardware store">Hardware</button>
+          <button class="pick-chip" type="button" data-query="coffee">Coffee</button>
+          <button class="pick-chip" type="button" data-query="gas station">Gas</button>
+          <button class="pick-chip" type="button" data-query="UPS drop off">Package drop-off</button>
+        </div>
+
+        <div id="custom-chips" class="chip-grid selected-custom" hidden></div>
+
+        <div class="custom-add">
+          <label class="sr-only" for="custom-errand">Add another stop</label>
+          <input id="custom-errand" type="text" maxlength="80" placeholder="Other stop (e.g. bakery)">
+          <button id="add-custom-btn" class="btn-secondary" type="button">Add</button>
+        </div>
+
+        <div class="bb-panel">
+          <div class="bb-toggle-row">
+            <label class="switch-label" for="bb-enabled">
+              <input id="bb-enabled" type="checkbox">
+              <span class="switch-text">
+                <strong>Check Best Buy stock</strong>
+                <small>Matches live in-store pickup availability</small>
+              </span>
+            </label>
+            <button id="bb-key-status" class="mini-link" type="button">Add key</button>
+          </div>
+          <div id="bb-fields" class="bb-fields" hidden>
+            <label class="sr-only" for="bb-query">Item to check at Best Buy</label>
+            <input id="bb-query" type="text" maxlength="80" placeholder="Item name (e.g. HDMI cable, USB-C charger)">
+          </div>
+        </div>
+      </section>
+
+      <div class="submit-wrap">
+        <button id="plan-btn" class="btn-primary submit-btn" type="submit">Find stops</button>
+      </div>
     </form>
 
     <section id="results" hidden aria-live="polite"></section>
@@ -58,28 +179,33 @@
 
   <dialog id="settings">
     <form method="dialog" class="dialog-body">
-      <h2>Settings</h2>
-      <label class="field">
-        <span>Best Buy API key</span>
-        <input id="bb-key" type="password" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Paste your key">
-        <small class="note">Stays on this phone and is sent only with your own plan requests. Get a free key at developer.bestbuy.com.</small>
-      </label>
-      <div class="row end">
-        <button id="bb-clear" class="text-btn" type="button">Remove key</button>
-        <button id="bb-save" class="primary small" type="button">Save</button>
+      <div class="dialog-head">
+        <h2>Best Buy API key</h2>
+        <button class="icon-btn" value="close" aria-label="Close settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
       </div>
-      <button class="text-btn close" value="close">Close</button>
+      <p class="dialog-note">Stored only in this browser and sent with your own plan requests. The server never saves or logs it. Get a free key at <a class="inline-link" href="https://developer.bestbuy.com" target="_blank" rel="noopener">developer.bestbuy.com</a>.</p>
+      <label class="sr-only" for="bb-key">Best Buy API key</label>
+      <input id="bb-key" type="password" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Paste API key">
+      <p id="settings-error" class="inline-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="bb-clear" class="text-btn muted-btn" type="button">Remove key</button>
+        <button id="bb-save" class="btn-primary small" type="button">Save key</button>
+      </div>
     </form>
   </dialog>
 
-  <template id="errand-row">
-    <li class="errand">
-      <input class="errand-query" type="text" maxlength="80" placeholder="e.g. pharmacy, HDMI cable" aria-label="Errand">
-      <label class="check"><input class="errand-bb" type="checkbox"> Check Best Buy stock</label>
-      <button class="remove icon-btn" type="button" aria-label="Remove errand">&times;</button>
-    </li>
-  </template>
-
-  <footer class="foot">Places and routes from Google Maps. Stock from Best Buy. Read-only: nothing is bought or reserved.</footer>
+  <footer class="site-footer">
+    <div class="shell footer-inner">
+      <span>Google Maps</span>
+      <span aria-hidden="true">&middot;</span>
+      <span>Best Buy</span>
+      <span aria-hidden="true">&middot;</span>
+      <span>Read-only</span>
+    </div>
+  </footer>
 </body>
 </html>

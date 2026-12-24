@@ -1,4 +1,4 @@
-// Errand Run phone client. All data comes from the server's /api/plan (Google Maps + Best Buy).
+// Errand Run client. All route, place, parking, and stock data comes from /api/plan.
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
 import {
   getAuth,
@@ -8,25 +8,48 @@ import {
   signOut,
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 
-// Firebase Auth only authorizes "localhost", so bounce 127.0.0.1 there before anything else.
 if (location.hostname === "127.0.0.1") {
   location.replace(location.href.replace("127.0.0.1", "localhost"));
 }
 
 const $ = (id) => document.getElementById(id);
 const MAX_ERRANDS = 5;
-const STORE = { dest: "errandrun.destination", bbKey: "errandrun.bestbuyKey" };
+const MAX_RECENTS = 3;
+const STORE = {
+  theme: "errandrun.theme",
+  dest: "errandrun.destination",
+  recents: "errandrun.recentDestinations",
+  bbKey: "errandrun.bestbuyKey",
+};
 
 let auth = null;
-let originCoords = null; // set only after the user taps "Use my location"
+let originCoords = null; // set only after an explicit tap on the location button
+const selectedQuick = new Set();
+let customErrands = [];
 
-function showAlert(message) {
-  const box = $("alert");
-  box.textContent = message;
-  box.hidden = !message;
-  if (message) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+// ---------- theme ----------
+function currentTheme() {
+  const explicit = document.documentElement.getAttribute("data-theme");
+  if (explicit === "dark" || explicit === "light") return explicit;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+function applyTheme(theme) {
+  if (theme === "dark" || theme === "light") {
+    document.documentElement.setAttribute("data-theme", theme);
+  }
+  const next = currentTheme() === "dark" ? "Light" : "Dark";
+  $("theme-toggle").textContent = next;
+  $("theme-toggle").setAttribute("aria-label", `Switch to ${next.toLowerCase()} theme`);
+}
+
+function toggleTheme() {
+  const next = currentTheme() === "dark" ? "light" : "dark";
+  localStorage.setItem(STORE.theme, next);
+  applyTheme(next);
+}
+
+// ---------- DOM helpers ----------
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -34,8 +57,39 @@ function el(tag, attrs = {}, ...children) {
     if (k === "class") node.className = v;
     else node.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children) if (c !== null && c !== undefined) node.append(c);
+  for (const c of children) {
+    if (c !== null && c !== undefined) node.append(c);
+  }
   return node;
+}
+
+function externalArrowSvg() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2.1");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M7 17L17 7M9 7h8v8");
+  svg.append(path);
+  return svg;
+}
+
+function safeHttps(url) {
+  return typeof url === "string" && /^https:\/\//.test(url) ? url : null;
+}
+
+function showAlert(message) {
+  const box = $("alert");
+  box.textContent = message;
+  box.hidden = !message;
+  if (message) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 // ---------- sign-in ----------
@@ -46,6 +100,7 @@ function inIframe() {
 function renderSignedOut() {
   $("signin-view").hidden = false;
   $("plan-form").hidden = true;
+  $("route-bar").hidden = true;
   $("results").hidden = true;
   $("settings-btn").hidden = true;
   $("signout-btn").hidden = true;
@@ -54,9 +109,16 @@ function renderSignedOut() {
 
 function renderSignedIn() {
   $("signin-view").hidden = true;
-  $("plan-form").hidden = false;
   $("settings-btn").hidden = false;
   $("signout-btn").hidden = false;
+  if ($("results").hidden) {
+    $("plan-form").hidden = false;
+    $("route-bar").hidden = true;
+  } else {
+    $("plan-form").hidden = true;
+    $("route-bar").hidden = false;
+  }
+  updateKeyStatus();
 }
 
 async function signIn() {
@@ -75,32 +137,130 @@ async function signIn() {
   }
 }
 
-// ---------- errands ----------
-function addErrandRow(query = "", bestbuy = false) {
-  const list = $("errands");
-  if (list.children.length >= MAX_ERRANDS) return;
-  const row = $("errand-row").content.firstElementChild.cloneNode(true);
-  row.querySelector(".errand-query").value = query;
-  row.querySelector(".errand-bb").checked = bestbuy;
-  row.querySelector(".remove").addEventListener("click", () => {
-    row.remove();
-    if (!list.children.length) addErrandRow();
-    $("add-errand").hidden = list.children.length >= MAX_ERRANDS;
-  });
-  list.append(row);
-  $("add-errand").hidden = list.children.length >= MAX_ERRANDS;
+// ---------- recent destinations ----------
+function loadRecents() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORE.recents) || "[]");
+    return Array.isArray(parsed) ? parsed.filter((s) => typeof s === "string" && s.trim()).slice(0, MAX_RECENTS) : [];
+  } catch {
+    return [];
+  }
 }
 
-function readErrands() {
-  return [...document.querySelectorAll("#errands .errand")]
-    .map((row) => ({
-      query: row.querySelector(".errand-query").value.trim(),
-      bestbuy: row.querySelector(".errand-bb").checked,
-    }))
-    .filter((e) => e.query);
+function saveRecent(dest) {
+  const clean = dest.trim();
+  if (!clean) return;
+  const list = [clean, ...loadRecents().filter((d) => d.toLowerCase() !== clean.toLowerCase())].slice(0, MAX_RECENTS);
+  localStorage.setItem(STORE.recents, JSON.stringify(list));
+  localStorage.setItem(STORE.dest, clean);
+  renderRecents();
 }
 
-// ---------- location ----------
+function renderRecents() {
+  const list = loadRecents();
+  const row = $("recent-row");
+  const container = $("recent-list");
+  container.replaceChildren();
+  if (!list.length) {
+    row.hidden = true;
+    return;
+  }
+  for (const dest of list) {
+    const btn = el("button", { class: "recent-btn", type: "button", title: dest }, dest);
+    btn.addEventListener("click", () => {
+      $("destination").value = dest;
+      $("destination").focus();
+    });
+    container.append(btn);
+  }
+  row.hidden = false;
+}
+
+// ---------- focused errand picker ----------
+function hasBestBuySelection() {
+  return $("bb-enabled").checked && $("bb-query").value.trim().length > 0;
+}
+
+function totalErrandCount() {
+  return selectedQuick.size + customErrands.length + (hasBestBuySelection() ? 1 : 0);
+}
+
+function buildErrandsPayload() {
+  const list = [];
+  for (const q of selectedQuick) list.push({ query: q, bestbuy: false });
+  for (const q of customErrands) list.push({ query: q, bestbuy: false });
+  if ($("bb-enabled").checked) {
+    const item = $("bb-query").value.trim();
+    if (item) list.push({ query: item, bestbuy: true });
+  }
+  return list.slice(0, MAX_ERRANDS);
+}
+
+function syncPickerUI() {
+  const count = totalErrandCount();
+  const atCap = count >= MAX_ERRANDS;
+  $("errand-count").textContent = `${Math.min(count, MAX_ERRANDS)} / ${MAX_ERRANDS}`;
+
+  for (const chip of document.querySelectorAll("#quick-picks .pick-chip")) {
+    const q = chip.dataset.query;
+    const on = selectedQuick.has(q);
+    chip.setAttribute("aria-pressed", String(on));
+    chip.disabled = !on && atCap;
+  }
+
+  const customWrap = $("custom-chips");
+  customWrap.replaceChildren();
+  for (const q of customErrands) {
+    const removeBtn = el("button", { type: "button", "aria-label": `Remove ${q}` }, "\u00d7");
+    removeBtn.addEventListener("click", () => {
+      customErrands = customErrands.filter((item) => item !== q);
+      syncPickerUI();
+    });
+    customWrap.append(el("span", { class: "custom-chip" }, q, removeBtn));
+  }
+  customWrap.hidden = customErrands.length === 0;
+
+  $("custom-errand").disabled = atCap;
+  $("add-custom-btn").disabled = atCap;
+  $("bb-fields").hidden = !$("bb-enabled").checked;
+}
+
+function addCustomErrand() {
+  const input = $("custom-errand");
+  const value = input.value.trim().slice(0, 80);
+  if (!value) return;
+  if (totalErrandCount() >= MAX_ERRANDS) {
+    showAlert(`You can add up to ${MAX_ERRANDS} stops per trip.`);
+    return;
+  }
+  const exists =
+    [...selectedQuick].some((q) => q.toLowerCase() === value.toLowerCase()) ||
+    customErrands.some((q) => q.toLowerCase() === value.toLowerCase());
+  if (!exists) {
+    customErrands.push(value);
+  }
+  input.value = "";
+  showAlert("");
+  syncPickerUI();
+}
+
+// ---------- location & route controls ----------
+function setOriginCoords(coords, accuracy) {
+  originCoords = coords;
+  $("origin").value = "";
+  $("origin").placeholder = "Current location";
+  $("locate-btn").classList.add("is-active");
+  $("origin-note-text").textContent = `Using GPS (\u00b1${Math.round(accuracy)} m)`;
+  $("origin-note").hidden = false;
+}
+
+function clearOriginCoords() {
+  originCoords = null;
+  $("locate-btn").classList.remove("is-active");
+  $("origin-note").hidden = true;
+  $("origin").placeholder = "Choose starting point";
+}
+
 function useMyLocation() {
   showAlert("");
   if (!navigator.geolocation) {
@@ -109,20 +269,13 @@ function useMyLocation() {
   }
   const btn = $("locate-btn");
   btn.disabled = true;
-  btn.textContent = "Locating…";
   navigator.geolocation.getCurrentPosition(
     (pos) => {
-      originCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
-      $("origin").value = "";
-      $("origin").placeholder = "Your current location";
-      $("origin-note").textContent = `Using your location (±${Math.round(pos.coords.accuracy)} m). Type an address to change it.`;
-      $("origin-note").hidden = false;
+      setOriginCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }, pos.coords.accuracy);
       btn.disabled = false;
-      btn.textContent = "Use my location";
     },
     (err) => {
       btn.disabled = false;
-      btn.textContent = "Use my location";
       showAlert(
         err.code === err.PERMISSION_DENIED
           ? "Location permission was denied. Type a starting address instead."
@@ -133,30 +286,48 @@ function useMyLocation() {
   );
 }
 
-function clearCoordsOnTyping() {
-  if ($("origin").value.trim()) {
-    originCoords = null;
-    $("origin-note").hidden = true;
-    $("origin").placeholder = "Address or place";
+function swapEndpoints() {
+  const dest = $("destination").value.trim();
+  if (originCoords) {
+    clearOriginCoords();
+    $("origin").value = dest;
+    $("destination").value = "";
+    $("destination").focus();
+    return;
   }
+  const orig = $("origin").value;
+  $("origin").value = dest;
+  $("destination").value = orig;
 }
 
-// ---------- planning ----------
+// ---------- planning & results ----------
+function shortPlace(text) {
+  if (!text) return "";
+  return text.split(",")[0].trim();
+}
+
 async function plan(event) {
   event.preventDefault();
   showAlert("");
   const originText = $("origin").value.trim();
   const origin = originCoords || originText;
   const destination = $("destination").value.trim();
-  const errands = readErrands();
-  if (!origin) return showAlert("Add a starting point, or tap “Use my location”.");
-  if (!destination) return showAlert("Add where you're going.");
-  if (!errands.length) return showAlert("Add at least one errand.");
-  localStorage.setItem(STORE.dest, destination);
+
+  if ($("custom-errand").value.trim()) addCustomErrand();
+
+  const errands = buildErrandsPayload();
+  if (!origin) return showAlert("Add a starting point, or tap the location icon.");
+  if (!destination) return showAlert("Add a destination.");
+  if ($("bb-enabled").checked && !$("bb-query").value.trim() && !errands.length) {
+    return showAlert("Enter an item to check at Best Buy, or pick a stop above.");
+  }
+  if (!errands.length) return showAlert("Pick at least one stop along your route.");
+
+  saveRecent(destination);
 
   const btn = $("plan-btn");
   btn.disabled = true;
-  btn.textContent = "Checking stores along your route…";
+  btn.textContent = "Checking route\u2026";
   try {
     const token = await auth.currentUser.getIdToken();
     const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
@@ -169,115 +340,246 @@ async function plan(event) {
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.error || `Request failed (HTTP ${resp.status}).`);
-    renderResults(data);
+    const originLabel = originCoords ? "Current location" : shortPlace(originText);
+    renderResults(data, originLabel, shortPlace(destination));
   } catch (err) {
     showAlert(err.message || "Something went wrong. Try again.");
   } finally {
     btn.disabled = false;
-    btn.textContent = "Plan my run";
+    btn.textContent = "Find stops";
   }
 }
 
-function badge(stock) {
-  const cls = { in_stock: "ok", out_of_stock: "bad" }[stock.status] || "muted";
-  return el("span", { class: `badge ${cls}` }, stock.label);
+function stockBadge(stock) {
+  const status = stock && stock.status;
+  const cls = status === "in_stock" ? "ok" : status === "out_of_stock" ? "bad" : "muted";
+  return el("span", { class: `stock-tag ${cls}` }, stock ? stock.label : "Stock not verified");
 }
 
-function stopCard(stop, index) {
-  const parking = stop.parking && stop.parking.known && stop.parking.labels.length
-    ? el("ul", { class: "chips", "aria-label": "Parking" }, ...stop.parking.labels.map((l) => el("li", {}, l)))
-    : el("p", { class: "note" }, "No parking info on Google Maps");
+function timelineStopRow(stop, index) {
+  const parking =
+    stop.parking && stop.parking.known && stop.parking.labels.length
+      ? el(
+          "span",
+          { class: "parking-line", "aria-label": "Parking options" },
+          el("span", { class: "parking-badge", "aria-hidden": "true" }, "P"),
+          stop.parking.labels.join(" \u00b7 ")
+        )
+      : el("span", { class: "parking-line" }, "No parking info listed");
+
+  const productHref = stop.product ? safeHttps(stop.product.url) : null;
   const product = stop.product
     ? el(
         "p",
-        { class: "product" },
-        el("a", { href: /^https:\/\//.test(stop.product.url || "") ? stop.product.url : null, target: "_blank", rel: "noopener" }, stop.product.name),
-        stop.product.price != null ? ` · $${Number(stop.product.price).toFixed(2)} at Best Buy` : ""
+        { class: "product-line" },
+        productHref
+          ? el("a", { href: productHref, target: "_blank", rel: "noopener" }, stop.product.name)
+          : stop.product.name,
+        stop.product.price != null ? ` \u00b7 $${Number(stop.product.price).toFixed(2)}` : ""
       )
     : null;
+
+  const mapsHref = safeHttps(stop.maps_uri);
   return el(
     "li",
-    { class: "stop card" },
-    el("div", { class: "stop-head" },
-      el("span", { class: "num", "aria-hidden": "true" }, String(index + 1)),
-      el("div", {},
-        el("h3", {}, stop.name),
-        el("p", { class: "errand-label" }, stop.errand))),
-    el("p", { class: "addr" }, stop.address),
-    el("div", { class: "meta" }, el("span", { class: "detour" }, `+${stop.detour_minutes} min`), badge(stop.stock)),
-    product,
-    parking,
-    stop.maps_uri
-      ? el("a", { class: "secondary-link", href: stop.maps_uri, target: "_blank", rel: "noopener" }, "View in Google Maps")
-      : null
+    { class: "tl-row" },
+    el("div", { class: "tl-gutter" }, el("span", { class: "tl-num", "aria-hidden": "true" }, String(index + 1))),
+    el(
+      "div",
+      { class: "tl-body" },
+      el(
+        "div",
+        { class: "stop-head" },
+        el("h3", { class: "stop-name" }, stop.name),
+        el("span", { class: "stop-detour" }, `+${stop.detour_minutes} min`)
+      ),
+      el(
+        "p",
+        { class: "stop-sub" },
+        el("span", { class: "stop-errand" }, stop.errand),
+        stop.address
+      ),
+      el("div", { class: "stop-details" }, stockBadge(stop.stock), parking),
+      product,
+      mapsHref
+        ? el("a", { class: "place-link", href: mapsHref, target: "_blank", rel: "noopener" }, "View place", externalArrowSvg())
+        : null
+    )
   );
 }
 
-function renderResults(data) {
+function renderResults(data, originLabel, destLabel) {
+  const stops = data.stops || [];
+  $("route-bar-trip").textContent = `${originLabel} \u2192 ${destLabel}`;
+  $("route-bar-meta").textContent = `${stops.length} stop${stops.length === 1 ? "" : "s"} \u00b7 ${data.total.minutes} min total`;
+  $("route-bar").hidden = false;
+  $("plan-form").hidden = true;
+
   const out = $("results");
   out.replaceChildren();
-  const stops = data.stops || [];
-  out.append(
-    el("div", { class: "card summary" },
-      el("p", { class: "big" }, stops.length
-        ? `${stops.length} stop${stops.length > 1 ? "s" : ""} adds ${data.total.added_minutes} min`
-        : "No stops found"),
-      el("p", { class: "note" },
-        `Total ${data.total.minutes} min · ${data.total.miles} mi (direct: ${data.base.minutes} min)`),
-      el("a", { class: "primary block", href: data.maps_url, target: "_blank", rel: "noopener" }, "Open in Google Maps"))
+  const stack = el("div", { class: "results-stack" });
+
+  const mapsUrl = safeHttps(data.maps_url);
+  stack.append(
+    el(
+      "div",
+      { class: "summary-sheet" },
+      el(
+        "div",
+        { class: "summary-top" },
+        el("h2", { class: "summary-headline" }, stops.length ? `${stops.length} stop${stops.length === 1 ? "" : "s"} on your route` : "No stops fit"),
+        stops.length ? el("span", { class: "summary-delta" }, `+${data.total.added_minutes} min`) : null
+      ),
+      el(
+        "p",
+        { class: "summary-meta" },
+        `${data.total.minutes} min total \u00b7 ${data.total.miles} mi (direct ${data.base.minutes} min)`
+      ),
+      mapsUrl
+        ? el("a", { class: "btn-maps", href: mapsUrl, target: "_blank", rel: "noopener" }, "Open in Google Maps", externalArrowSvg())
+        : null
+    )
   );
+
   if ((data.warnings || []).length) {
-    out.append(el("div", { class: "card warn", role: "status" }, ...data.warnings.map((w) => el("p", {}, w))));
+    stack.append(el("div", { class: "notice-strip", role: "status" }, ...data.warnings.map((w) => el("p", {}, w))));
   }
-  if (stops.length) out.append(el("ol", { class: "stops" }, ...stops.map(stopCard)));
+
+  if (stops.length) {
+    const timeline = el("ol", { class: "timeline" });
+    timeline.append(
+      el(
+        "li",
+        { class: "tl-row is-start" },
+        el("div", { class: "tl-gutter" }, el("span", { class: "tl-dot", "aria-hidden": "true" })),
+        el("div", { class: "tl-body" }, el("div", { class: "tl-endpoint" }, el("strong", {}, "Start"), el("span", {}, originLabel)))
+      )
+    );
+    for (let i = 0; i < stops.length; i += 1) {
+      timeline.append(timelineStopRow(stops[i], i));
+    }
+    timeline.append(
+      el(
+        "li",
+        { class: "tl-row is-end" },
+        el("div", { class: "tl-gutter" }, el("span", { class: "tl-dot dest", "aria-hidden": "true" })),
+        el("div", { class: "tl-body" }, el("div", { class: "tl-endpoint" }, el("strong", {}, "Arrive"), el("span", {}, destLabel)))
+      )
+    );
+    stack.append(el("div", { class: "itinerary-sheet" }, timeline));
+  }
+
   if ((data.unresolved || []).length) {
-    out.append(
-      el("div", { class: "card" },
-        el("h3", {}, "Couldn't fit"),
-        el("ul", { class: "plain" }, ...data.unresolved.map((u) => el("li", {}, el("strong", {}, u.errand), ` — ${u.reason}`))))
+    stack.append(
+      el(
+        "div",
+        { class: "unresolved-sheet" },
+        el("h3", {}, "Couldn\u2019t fit"),
+        el(
+          "ul",
+          { class: "unresolved-list" },
+          ...data.unresolved.map((u) => el("li", {}, el("strong", {}, u.errand), ` \u2014 ${u.reason}`))
+        )
+      )
     );
   }
-  out.append(el("p", { class: "attribution" }, "Google Maps"));
+
+  stack.append(el("p", { class: "attribution" }, "Google Maps"));
+  out.append(stack);
   out.hidden = false;
-  out.scrollIntoView({ behavior: "smooth", block: "start" });
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function editRoute() {
+  $("plan-form").hidden = false;
+  $("route-bar").hidden = true;
+  $("plan-form").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
 // ---------- settings ----------
+function updateKeyStatus() {
+  const hasKey = Boolean(localStorage.getItem(STORE.bbKey));
+  $("bb-key-status").textContent = hasKey ? "Key saved" : "Add key";
+}
+
 function openSettings() {
   $("bb-key").value = localStorage.getItem(STORE.bbKey) || "";
+  $("settings-error").hidden = true;
+  $("settings-error").textContent = "";
   $("settings").showModal();
 }
 
 function saveKey() {
   const v = $("bb-key").value.trim();
+  const errBox = $("settings-error");
   if (v && !/^[A-Za-z0-9]{8,64}$/.test(v)) {
-    showAlert("That doesn't look like a Best Buy API key (letters and numbers only).");
+    errBox.textContent = "That doesn't look like a Best Buy API key (letters and numbers only).";
+    errBox.hidden = false;
     return;
   }
+  errBox.hidden = true;
   if (v) localStorage.setItem(STORE.bbKey, v);
   else localStorage.removeItem(STORE.bbKey);
-  showAlert("");
+  updateKeyStatus();
   $("settings").close();
 }
 
 function clearKey() {
   localStorage.removeItem(STORE.bbKey);
   $("bb-key").value = "";
+  $("settings-error").hidden = true;
+  updateKeyStatus();
 }
 
 // ---------- boot ----------
 async function boot() {
+  const savedTheme = localStorage.getItem(STORE.theme);
+  applyTheme(savedTheme);
+  $("theme-toggle").addEventListener("click", toggleTheme);
+
   $("signin-btn").addEventListener("click", signIn);
   $("signout-btn").addEventListener("click", () => signOut(auth));
   $("settings-btn").addEventListener("click", openSettings);
+  $("bb-key-status").addEventListener("click", openSettings);
   $("bb-save").addEventListener("click", saveKey);
   $("bb-clear").addEventListener("click", clearKey);
+
   $("locate-btn").addEventListener("click", useMyLocation);
-  $("origin").addEventListener("input", clearCoordsOnTyping);
-  $("add-errand").addEventListener("click", () => addErrandRow());
+  $("clear-origin-btn").addEventListener("click", clearOriginCoords);
+  $("swap-btn").addEventListener("click", swapEndpoints);
+  $("origin").addEventListener("input", () => {
+    if ($("origin").value.trim()) clearOriginCoords();
+  });
+
+  for (const chip of document.querySelectorAll("#quick-picks .pick-chip")) {
+    chip.addEventListener("click", () => {
+      const q = chip.dataset.query;
+      if (selectedQuick.has(q)) selectedQuick.delete(q);
+      else if (totalErrandCount() < MAX_ERRANDS) selectedQuick.add(q);
+      syncPickerUI();
+    });
+  }
+
+  $("add-custom-btn").addEventListener("click", addCustomErrand);
+  $("custom-errand").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      addCustomErrand();
+    }
+  });
+  $("bb-enabled").addEventListener("change", () => {
+    syncPickerUI();
+    if ($("bb-enabled").checked) $("bb-query").focus();
+  });
+  $("bb-query").addEventListener("input", syncPickerUI);
+
+  $("edit-route-btn").addEventListener("click", editRoute);
   $("plan-form").addEventListener("submit", plan);
+
   $("destination").value = localStorage.getItem(STORE.dest) || "";
-  addErrandRow();
+  renderRecents();
+  syncPickerUI();
+  updateKeyStatus();
 
   try {
     const resp = await fetch("/api/config");

@@ -1,7 +1,7 @@
 {
-  "name": "Errand Run",
-  "short_name": "Errands",
-  "description": "Errands along your drive: open stores, Best Buy stock, parking, one tap to Google Maps.",
+  "name": "Park Ahead",
+  "short_name": "Park Ahead",
+  "description": "Compute your parking window from live traffic, compare nearby garages by walk time, and open pre-filled ParkWhiz and SpotHero links.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#faf8f5",

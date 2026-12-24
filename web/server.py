@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Errand Run web server (Python standard library only).
+"""Park Ahead web server (Python standard library only).
 
 Routes:
   GET  /                 phone-first web app
   GET  /static/<file>    app assets (fixed allowlist)
   GET  /api/config       public Firebase web config for Google Sign-In
-  POST /api/plan         plan errands (requires sign-in by an allowlisted email)
+  POST /api/parking      compute arrival window, nearby garages, and booking links
+                         (requires sign-in by an allowlisted email)
 
 Run locally:  python3 -m web.server   (reads .env via config.py)
 """
@@ -16,14 +17,12 @@ from pathlib import Path
 from typing import Any
 import json
 import os
-import re
 import sys
 import threading
 import time
 
 import config  # noqa: F401  (loads the local, gitignored .env)
-from agent.tools.bestbuy import BestBuyClient
-from agent.tools.errand_run import MapsApiError, MapsClient, plan_errands
+from agent.tools.park_ahead import MapsApiError, ParkAheadMapsClient, plan_parking
 from web.auth import AuthError, GoogleKeyCache, verify_firebase_token
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,9 +33,8 @@ STATIC_FILES = {
     "icon.svg": "image/svg+xml",
     "manifest.webmanifest": "application/manifest+json",
 }
-MAX_BODY_BYTES = 8_000
+MAX_BODY_BYTES = 4_000
 DAILY_PLAN_LIMIT = int(os.getenv("DAILY_PLAN_LIMIT", "40"))
-_BESTBUY_KEY_RE = re.compile(r"^[A-Za-z0-9]{8,64}$")
 
 
 def _load_firebase_config() -> dict[str, str]:
@@ -100,7 +98,7 @@ def _csp() -> str:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "ErrandRun"
+    server_version = "ParkAhead"
     sys_version = ""
 
     def log_message(self, fmt: str, *args: Any) -> None:  # quiet default access log
@@ -136,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "Not found."})
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.path.split("?", 1)[0] != "/api/plan":
+        if self.path.split("?", 1)[0] != "/api/parking":
             self._json(404, {"error": "Not found."})
             return
         started = time.time()
@@ -156,7 +154,7 @@ class Handler(BaseHTTPRequestHandler):
 
         user = claims["email"].lower()
         if not LIMITER.allow(user):
-            self._json(429, {"error": f"Daily limit of {DAILY_PLAN_LIMIT} plans reached. It resets at midnight UTC."})
+            self._json(429, {"error": f"Daily limit of {DAILY_PLAN_LIMIT} searches reached. It resets at midnight UTC."})
             return
 
         length = int(self.headers.get("Content-Length") or 0)
@@ -165,36 +163,38 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             body = json.loads(self.rfile.read(length).decode("utf-8"))
-            if not isinstance(body, dict) or not isinstance(body.get("errands"), list):
+            if not isinstance(body, dict):
                 raise ValueError
         except (ValueError, UnicodeDecodeError):
-            self._json(400, {"error": "Request body must be JSON with an errands list."})
+            self._json(400, {"error": "Request body must be a JSON object."})
             return
 
-        bb_key = self.headers.get("X-BestBuy-Key", "").strip()
-        bestbuy = BestBuyClient(bb_key) if _BESTBUY_KEY_RE.match(bb_key) else None
         run_id = f"{int(started * 1000)}"
-
-        def trace(event: str, data: dict[str, Any]) -> None:
-            log(f"plan.{event}", run_id=run_id, **data)
-
         try:
-            maps = MapsClient(os.getenv("GOOGLE_MAPS_API_KEY", ""))
-            result = plan_errands(
-                body.get("origin"), body.get("destination"), body["errands"], maps, bestbuy, trace
+            maps = ParkAheadMapsClient(os.getenv("GOOGLE_MAPS_API_KEY", ""))
+            result = plan_parking(
+                destination=body.get("destination"),
+                origin=body.get("origin"),
+                maps=maps,
+                mode=str(body.get("mode") or "leave_now"),
+                duration_minutes=int(body.get("duration_minutes") or 180),
+                tz_offset_minutes=int(body.get("tz_offset_minutes", -480)),
+                target_arrival_local=body.get("target_arrival"),
+                buffer_minutes=int(body.get("buffer_minutes", 15)),
             )
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             self._json(400, {"error": str(exc)})
             return
         except MapsApiError as exc:
-            log("plan.maps_error", run_id=run_id, status=exc.status, error=str(exc))
+            log("parking.maps_error", run_id=run_id, status=exc.status, error=str(exc))
             self._json(502, {"error": str(exc)})
             return
+
         log(
-            "plan.done",
+            "parking.done",
             run_id=run_id,
             ms=round((time.time() - started) * 1000),
-            stops=len(result["stops"]),
+            garages=len(result["garages"]),
             maps_calls=len(maps.calls),
         )
         self._json(200, result)
@@ -204,9 +204,9 @@ def main() -> int:
     port = int(os.getenv("PORT", "8080"))
     host = "0.0.0.0" if os.getenv("K_SERVICE") else "127.0.0.1"
     if not ALLOWED_EMAILS:
-        print("ALLOWED_EMAILS is empty: every plan request will be refused.", file=sys.stderr)
+        print("ALLOWED_EMAILS is empty: every parking request will be refused.", file=sys.stderr)
     httpd = ThreadingHTTPServer((host, port), Handler)
-    print(f"Errand Run listening on http://localhost:{port}", flush=True)
+    print(f"Park Ahead listening on http://localhost:{port}", flush=True)
     httpd.serve_forever()
     return 0
 

@@ -252,10 +252,11 @@ class AgentEvals(unittest.TestCase):
 
 def run_eval_suite() -> bool:
     from agent.evals_errand_run import ErrandRunEvals
+    from agent.evals_park_ahead import ParkAheadEvals
 
     loader = unittest.defaultTestLoader
     suite = unittest.TestSuite(
-        [loader.loadTestsFromTestCase(AgentEvals), loader.loadTestsFromTestCase(ErrandRunEvals)]
+        [loader.loadTestsFromTestCase(AgentEvals), loader.loadTestsFromTestCase(ErrandRunEvals), loader.loadTestsFromTestCase(ParkAheadEvals)]
     )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     return result.wasSuccessful()

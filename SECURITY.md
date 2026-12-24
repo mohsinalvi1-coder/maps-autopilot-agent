@@ -19,15 +19,14 @@ I'll acknowledge reports within 7 days.
 - **No made-up data.** Without a Maps key, the agent returns a Google Maps link instead of a
   guessed ETA. Routes API errors (400/403/429) stop further calls instead of retrying.
 
-## Errand Run web app
+## Park Ahead web app
 
-- **Sign-in required.** Every `/api/plan` request needs a Google ID token. The server checks
+- **Sign-in required.** Every `/api/parking` request needs a Google ID token. The server checks
   its signature, audience, issuer, and expiry, plus a verified email in `ALLOWED_EMAILS`.
 - **Daily cap** per user (`DAILY_PLAN_LIMIT`), so a leaked session can't run up API costs.
 - **The Maps key stays on the server.** The browser never sees it. Restrict it to
   Places API (New) and Routes API.
-- **Your Best Buy key stays on your phone** (browser storage). It's sent only with your own
-  plan requests and is never stored or logged by the server.
+- **No payment details ever touch this app.** Booking happens directly on ParkWhiz or SpotHero.
 - **Location is used only when you tap "Use my location"**, and only for that request.
 - **Strict Content Security Policy**: no inline scripts. API results are rendered as text, never HTML.
 - **Read-only**: it never buys, reserves, or adds to a cart.

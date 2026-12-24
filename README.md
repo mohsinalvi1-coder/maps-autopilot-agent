@@ -13,26 +13,28 @@ without a framework hiding how it works.
 
 > Personal project. Views and code are my own and don't represent any employer.
 
-## New: Errand Run (phone web app)
+## New: Park Ahead (phone web app)
 
-Tell it where you're driving and what you need ("pharmacy", "HDMI cable", "hardware store").
-It finds places that are **open now along your route**, works out how many minutes each one
-adds, checks **Best Buy stock** when you ask, shows **parking** options, and hands the whole
-trip to the Google Maps app with one tap.
+Plan pre-arrival parking before you leave. Enter where you're going (and optionally where
+you're starting from), pick **Leaving now** or **Arrive by** plus how long you're staying,
+and it computes your booking window from live traffic, ranks nearby **car garages** by real
+walking time, and gives you pre-filled **ParkWhiz** and **SpotHero** links for the exact
+window.
 
 | Step | Data source |
 | :--- | :--- |
-| Your route, with and without traffic | Routes API (Compute Routes) |
-| Open places along the route, with real detour times | Places API (New) Text Search with search along route and routing summaries |
-| Parking at each chosen stop | Place Details (New) `parkingOptions` |
-| Best stop order | Routes API waypoint optimization |
-| In-store stock | Best Buy's official Products and Stores APIs |
+| Resolve destination | Places API (New) Text Search |
+| Live driving ETA & leave-by time | Routes API (Compute Routes, `TRAFFIC_AWARE`) |
+| Nearby car garages (motorcycle/bike pins filtered out) | Places API (New) Nearby Search |
+| Real walking time to the venue (single batch call) | Routes API Route Matrix (`WALK`) |
+| Checkout & live rates | Pre-filled ParkWhiz & SpotHero web links |
 
-What it won't do: buy, reserve, or add to a cart. Other stores show **"Stock not verified"**
-because they don't offer a public stock API, and it never guesses.
+Why links instead of auto-checkout? Parking checkouts sit behind logins, 3DS/fraud checks,
+and anti-bot gates, and neither provider offers a self-serve consumer booking API. Park Ahead
+never stores card details or guesses prices—it gets you to the right garage and window in
+one tap.
 
-Code: [`agent/tools/errand_run.py`](agent/tools/errand_run.py),
-[`agent/tools/bestbuy.py`](agent/tools/bestbuy.py), [`web/`](web/).
+Code: [`agent/tools/park_ahead.py`](agent/tools/park_ahead.py), [`web/`](web/).
 
 ### Run it
 
@@ -41,16 +43,9 @@ Code: [`agent/tools/errand_run.py`](agent/tools/errand_run.py),
 python3 -m web.server
 ```
 
-Sign-in uses Firebase Authentication with Google. Put your Firebase web config in
-`firebase-applet-config.json` (gitignored) or the `FIREBASE_*` variables in
-[.env.example](.env.example). The server checks every request's Google ID token and only
-accepts emails in `ALLOWED_EMAILS`.
-
-It's a Python standard-library server, so it deploys to Cloud Run from source with the
-included `Procfile`. Set `GOOGLE_MAPS_API_KEY` and `ALLOWED_EMAILS` on the service.
-
-To check stock, get a free key at [developer.bestbuy.com](https://developer.bestbuy.com/) and
-paste it in the app's Settings. It stays on your phone and is sent only with your own requests.
+Sign-in uses Firebase Authentication with Google (`firebase-applet-config.json`, gitignored,
+or the `FIREBASE_*` variables in [.env.example](.env.example)). Every `/api/parking` request
+verifies the Google ID token server-side against `ALLOWED_EMAILS`.
 
 ## Why you can trust it
 
@@ -63,7 +58,7 @@ paste it in the app's Settings. It stays on your phone and is sent only with you
 | "In stock" means Best Buy said so | Only stores Best Buy's availability API returns are marked in stock, and a verified store never sends you more than 25 minutes out of your way. |
 | Only you can use your deployment | Every Errand Run request needs a verified Google sign-in from an allowlisted email, with a daily cap. |
 | You can audit every step | Each policy decision and tool call is logged as JSONL in `traces/`. |
-| The guarantees stay true | 19 automated evals run in CI on every push and pull request. |
+| The guarantees stay true | 25 automated evals run in CI on every push and pull request. |
 
 See [SECURITY.md](SECURITY.md) for how to report a problem.
 
@@ -107,6 +102,8 @@ for live traffic ETAs (Routes API v2).
 | [`agent/tools/errand_run.py`](agent/tools/errand_run.py) | Errand planner | Route, search along route, detour math, ranking, parking, and the Maps hand-off link. |
 | [`agent/tools/bestbuy.py`](agent/tools/bestbuy.py) | Retailer API | Finds the product and the stores Best Buy reports in stock, then matches them to Google Places. |
 | [`web/`](web/) | Phone web app | Standard-library HTTP server, Google ID token checks, and a no-framework client. |
+| [`agent/tools/park_ahead.py`](agent/tools/park_ahead.py) | Park Ahead planner | Arrival window math, car-garage filtering, walk matrix, and ParkWhiz/SpotHero links. |
+| [`agent/evals_park_ahead.py`](agent/evals_park_ahead.py) | Park Ahead evals | Window math, ParkWhiz slug casing, garage filtering, walk ranking, and 403 latching. |
 | [`agent/evals_errand_run.py`](agent/evals_errand_run.py) | Errand Run evals | Ranking, stock matching, error latching, and sign-in token checks, all offline. |
 | [`agent/evals.py`](agent/evals.py) | Evals | Tests the approval gate, memory, location classifier, no-fake-ETA rule, route math, API error handling, and tracing. |
 
